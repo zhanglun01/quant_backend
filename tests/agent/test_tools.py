@@ -89,7 +89,7 @@ class TestRunTechnicalAnalysis:
 
 
 class TestRunBacktest:
-    def test_best_strategy_returns_highest_sharpe(self, sample_df, mocker):
+    def test_best_strategy_returns_all_fields(self, sample_df, mocker):
         mocker.patch("app.agent.tools._get_cached_data", return_value=sample_df)
         result = execute_tool("run_backtest", {"symbol": "600519", "strategy_type": "best"})
         assert result["ok"] is True
@@ -98,9 +98,12 @@ class TestRunBacktest:
         assert "sharpe_ratio" in data
         assert "total_return" in data
         assert "win_rate" in data
+        assert "error" not in result["data"]
 
     def test_specific_strategy(self, sample_df, mocker):
         mocker.patch("app.agent.tools._get_cached_data", return_value=sample_df)
         result = execute_tool("run_backtest", {"symbol": "600519", "strategy_type": "macd"})
         assert result["ok"] is True
         assert result["data"]["strategy_type"] == "macd"
+        assert "error" not in result["data"]      # no silent failure
+        assert result["data"]["total_trades"] >= 0  # strategy actually ran

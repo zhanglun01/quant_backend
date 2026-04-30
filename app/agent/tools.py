@@ -243,6 +243,7 @@ def _run_technical_analysis(symbol: str) -> dict:
         "resistance_levels": result.resistance_levels,
         "signals":           result.signals,
         "summary":           result.summary,
+        "disclaimer":        result.disclaimer,
     }
 
 
@@ -280,8 +281,13 @@ def _run_backtest(symbol: str, strategy_type: str = "best") -> dict:
             best_strategy = stype
 
     if best_result is None:
-        return {"strategy_type": strategy_type, "sharpe_ratio": 0.0,
-                "total_return": 0.0, "win_rate": 0.0}
+        return {
+            "strategy_type": strategy_type,
+            "sharpe_ratio": 0.0,
+            "total_return": 0.0,
+            "win_rate": 0.0,
+            "error": "策略执行失败",
+        }
 
     return {
         "strategy_type":      best_strategy,
