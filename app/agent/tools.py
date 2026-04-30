@@ -165,3 +165,59 @@ def execute_tool(name: str, params: dict) -> dict:
 
 
 # ── 各 Handler 在后续 Tasks 中注册 ───────────────────────────────
+
+
+@_register("get_stock_list")
+def _get_stock_list(market: str = "A") -> list:
+    df = _raw_get_stock_list()
+    if df.empty:
+        return []
+    if market == "A":
+        df = df[df["market"] == "A股"]
+    elif market == "HK":
+        df = df[df["market"] == "港股"]
+    return df[["code", "name", "market"]].to_dict("records")
+
+
+@_register("screen_stocks")
+def _screen_stocks(symbols: list, criteria: dict = None, top_n: int = 50) -> list:
+    if not symbols:
+        return []
+
+    import akshare as ak
+    from app.agent.screener import ScreenCriteria, fundamental_filter, technical_filter, score_stocks
+
+    sc = ScreenCriteria.from_dict(criteria or {})
+
+    # Step 1：抓取实时行情，做基本面筛选
+    try:
+        df_spot = ak.stock_zh_a_spot_em()
+    except Exception:
+        return []
+
+    # 只处理请求的 symbols
+    df_spot["_code"] = df_spot["代码"].astype(str).str.strip()
+    df_spot = df_spot[df_spot["_code"].isin(symbols)]
+
+    passed_codes = fundamental_filter(df_spot, sc)
+    if not passed_codes:
+        return []
+
+    # Step 2：技术面筛选
+    candidates = []
+    name_map = dict(zip(df_spot["_code"], df_spot["名称"]))
+    for code in passed_codes:
+        df_daily = _get_cached_data(code)
+        if df_daily.empty or len(df_daily) < 30:
+            continue
+        tech_ok, tech_info = technical_filter(df_daily, sc)
+        if tech_ok:
+            candidates.append({
+                "code": code,
+                "name": name_map.get(code, ""),
+                "tech_info": tech_info,
+            })
+
+    # Step 3：评分排序
+    scored = score_stocks(candidates, sc)
+    return scored[:top_n]
