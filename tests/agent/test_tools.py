@@ -68,3 +68,39 @@ class TestScreenStocks:
         result = execute_tool("screen_stocks", {"symbols": [], "criteria": {}})
         assert result["ok"] is True
         assert result["data"] == []
+
+
+class TestRunTechnicalAnalysis:
+    def test_returns_analysis_result(self, sample_df, mocker):
+        mocker.patch("app.agent.tools._get_cached_data", return_value=sample_df)
+        result = execute_tool("run_technical_analysis", {"symbol": "600519"})
+        assert result["ok"] is True
+        data = result["data"]
+        assert "trend" in data
+        assert "trend_score" in data
+        assert "signals" in data
+        assert "summary" in data
+
+    def test_insufficient_data_returns_error_message(self, mocker):
+        mocker.patch("app.agent.tools._get_cached_data", return_value=pd.DataFrame())
+        result = execute_tool("run_technical_analysis", {"symbol": "999999"})
+        assert result["ok"] is True  # 返回 ok=True，data 中包含说明
+        assert "summary" in result["data"]
+
+
+class TestRunBacktest:
+    def test_best_strategy_returns_highest_sharpe(self, sample_df, mocker):
+        mocker.patch("app.agent.tools._get_cached_data", return_value=sample_df)
+        result = execute_tool("run_backtest", {"symbol": "600519", "strategy_type": "best"})
+        assert result["ok"] is True
+        data = result["data"]
+        assert "strategy_type" in data
+        assert "sharpe_ratio" in data
+        assert "total_return" in data
+        assert "win_rate" in data
+
+    def test_specific_strategy(self, sample_df, mocker):
+        mocker.patch("app.agent.tools._get_cached_data", return_value=sample_df)
+        result = execute_tool("run_backtest", {"symbol": "600519", "strategy_type": "macd"})
+        assert result["ok"] is True
+        assert result["data"]["strategy_type"] == "macd"

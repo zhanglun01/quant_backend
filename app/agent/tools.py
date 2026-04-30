@@ -225,3 +225,70 @@ def _screen_stocks(symbols: list, criteria: dict = None, top_n: int = 50) -> lis
     # Step 3：评分排序
     scored = score_stocks(candidates, sc)
     return scored[:top_n]
+
+
+@_register("run_technical_analysis")
+def _run_technical_analysis(symbol: str) -> dict:
+    from app.core.predictor import analyze
+    df = _get_cached_data(symbol)
+    if df.empty:
+        return {"trend": "未知", "trend_score": 0, "signals": {},
+                "summary": f"无法获取 {symbol} 的数据。"}
+    result = analyze(df, code=symbol)
+    return {
+        "trend":             result.trend,
+        "trend_score":       result.trend_score,
+        "short_term_bias":   result.short_term_bias,
+        "support_levels":    result.support_levels,
+        "resistance_levels": result.resistance_levels,
+        "signals":           result.signals,
+        "summary":           result.summary,
+    }
+
+
+@_register("run_backtest")
+def _run_backtest(symbol: str, strategy_type: str = "best") -> dict:
+    from app.core.strategy import STRATEGY_REGISTRY, DEFAULT_PARAMS, StrategyConfig, build_strategy
+    from app.core.backtest import run_backtest
+
+    df = _get_cached_data(symbol)
+    if df.empty or len(df) < 60:
+        return {"strategy_type": strategy_type, "sharpe_ratio": 0.0,
+                "total_return": 0.0, "win_rate": 0.0, "error": "数据不足"}
+
+    strategies_to_run = (
+        list(STRATEGY_REGISTRY.keys()) if strategy_type == "best" else [strategy_type]
+    )
+
+    best_result = None
+    best_strategy = strategy_type
+
+    for stype in strategies_to_run:
+        cfg = StrategyConfig(
+            name=STRATEGY_REGISTRY[stype][0],
+            strategy_type=stype,
+            params=DEFAULT_PARAMS.get(stype, {}),
+        )
+        try:
+            strategy = build_strategy(cfg)
+            bt = run_backtest(strategy, df)
+        except Exception:
+            continue
+
+        if best_result is None or bt.sharpe_ratio > best_result.sharpe_ratio:
+            best_result = bt
+            best_strategy = stype
+
+    if best_result is None:
+        return {"strategy_type": strategy_type, "sharpe_ratio": 0.0,
+                "total_return": 0.0, "win_rate": 0.0}
+
+    return {
+        "strategy_type":      best_strategy,
+        "total_return":       round(best_result.total_return * 100, 2),
+        "annualized_return":  round(best_result.annualized_return * 100, 2),
+        "max_drawdown":       round(best_result.max_drawdown * 100, 2),
+        "sharpe_ratio":       round(best_result.sharpe_ratio, 3),
+        "win_rate":           round(best_result.win_rate * 100, 2),
+        "total_trades":       best_result.total_trades,
+    }
