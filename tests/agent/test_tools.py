@@ -133,7 +133,12 @@ class TestUtilityTools:
         result2 = execute_tool("get_saved_results", {"limit": 10})
         assert result2["ok"] is True
         assert len(result2["data"]) >= 1
-        assert result2["data"][0]["code"] == "600519"
+        rec = result2["data"][0]
+        assert rec["code"] == "600519"
+        assert rec["name"] == "贵州茅台"
+        assert rec["score"] == 85.0
+        assert rec["signal"] == "买入"
+        assert abs(rec["backtest_return"] - 23.5) < 0.001
 
     def test_notify_returns_ok(self):
         result = execute_tool("notify", {"message": "测试消息", "level": "info"})

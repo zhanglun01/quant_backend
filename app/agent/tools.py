@@ -328,14 +328,14 @@ def _run_strategy_signals(symbol: str, strategy_type: str) -> dict:
 def _save_recommendation(code: str, name: str, reason: str, score: float,
                           signal: str = "", backtest_return: float = 0.0) -> dict:
     from app.data.storage import save_recommendation, init_db
-    init_db()
+    init_db()  # needed for test isolation: ensures schema exists under patched DB_PATH
     return save_recommendation(code, name, reason, score, signal, backtest_return)
 
 
 @_register("get_saved_results")
 def _get_saved_results(limit: int = 20) -> list:
     from app.data.storage import get_recommendations, init_db
-    init_db()
+    init_db()  # needed for test isolation: ensures schema exists under patched DB_PATH
     return get_recommendations(limit)
 
 
