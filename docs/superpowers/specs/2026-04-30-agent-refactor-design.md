@@ -89,7 +89,7 @@ quant-analyzer/
 1. 调用 `get_stock_list` 获取 A 股（港股可选）
 2. 基本面初筛（市值/换手率/PE 等），缩减到 200~500 只
 3. 批量 `fetch_data` + `run_technical_analysis`，按评分排序
-4. 对 Top 20 调用 `run_backtest`（最优策略参数）
+4. 对 Top 20 调用 `run_backtest`：跑全部 7 种内置策略，取夏普比率最高者作为代表结果
 5. `save_recommendation` + `notify` 推送结果到 UI
 
 可配置：扫描频率（手动/每日/每周）、市场范围、最大扫描数量
@@ -107,7 +107,7 @@ quant-analyzer/
 - 右侧同步展示图表和数据
 - 支持多轮对话，保留 conversation history
 
-**模式切换**：顶部三个 Tab，切换时保留上下文。
+**模式切换**：顶部三个 Tab，每种模式维护各自独立的对话历史，切换时互不影响。
 
 ---
 
