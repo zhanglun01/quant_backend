@@ -298,3 +298,49 @@ def _run_backtest(symbol: str, strategy_type: str = "best") -> dict:
         "win_rate":           round(best_result.win_rate * 100, 2),
         "total_trades":       best_result.total_trades,
     }
+
+
+@_register("run_strategy_signals")
+def _run_strategy_signals(symbol: str, strategy_type: str) -> dict:
+    from app.core.strategy import STRATEGY_REGISTRY, DEFAULT_PARAMS, StrategyConfig, build_strategy
+    df = _get_cached_data(symbol)
+    if df.empty or len(df) < 30:
+        return {"symbol": symbol, "signal": "无信号", "reason": "数据不足"}
+
+    cfg = StrategyConfig(
+        name=STRATEGY_REGISTRY[strategy_type][0],
+        strategy_type=strategy_type,
+        params=DEFAULT_PARAMS.get(strategy_type, {}),
+    )
+    strategy = build_strategy(cfg)
+    df_out = strategy.run(df)
+    last_signal = int(df_out["signal"].iloc[-1])
+    signal_map = {1: "买入", -1: "卖出", 0: "无信号"}
+    return {
+        "symbol":        symbol,
+        "strategy_type": strategy_type,
+        "signal":        signal_map.get(last_signal, "无信号"),
+        "latest_close":  round(float(df["close"].iloc[-1]), 2),
+    }
+
+
+@_register("save_recommendation")
+def _save_recommendation(code: str, name: str, reason: str, score: float,
+                          signal: str = "", backtest_return: float = 0.0) -> dict:
+    from app.data.storage import save_recommendation, init_db
+    init_db()
+    return save_recommendation(code, name, reason, score, signal, backtest_return)
+
+
+@_register("get_saved_results")
+def _get_saved_results(limit: int = 20) -> list:
+    from app.data.storage import get_recommendations, init_db
+    init_db()
+    return get_recommendations(limit)
+
+
+@_register("notify")
+def _notify(message: str, level: str = "info") -> dict:
+    # 实际通知由 AgentRunner 在 tool_use 阶段拦截并 emit 到 UI
+    # 这里仅返回成功，避免 Claude 收到 error
+    return {"notified": True, "message": message}

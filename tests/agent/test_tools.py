@@ -107,3 +107,34 @@ class TestRunBacktest:
         assert result["data"]["strategy_type"] == "macd"
         assert "error" not in result["data"]      # no silent failure
         assert result["data"]["total_trades"] >= 0  # strategy actually ran
+
+
+class TestUtilityTools:
+    def test_run_strategy_signals_returns_signal(self, sample_df, mocker):
+        mocker.patch("app.agent.tools._get_cached_data", return_value=sample_df)
+        result = execute_tool("run_strategy_signals",
+                              {"symbol": "600519", "strategy_type": "macd"})
+        assert result["ok"] is True
+        assert "signal" in result["data"]
+        assert result["data"]["signal"] in ("买入", "卖出", "无信号")
+
+    def test_save_and_get_recommendations(self, tmp_path, mocker):
+        # 用临时 DB 路径避免污染真实数据库
+        mocker.patch("app.data.storage.DB_PATH", str(tmp_path / "test.db"))
+
+        result = execute_tool("save_recommendation", {
+            "code": "600519", "name": "贵州茅台",
+            "reason": "测试推荐", "score": 85.0,
+            "signal": "买入", "backtest_return": 23.5,
+        })
+        assert result["ok"] is True
+        assert result["data"]["code"] == "600519"
+
+        result2 = execute_tool("get_saved_results", {"limit": 10})
+        assert result2["ok"] is True
+        assert len(result2["data"]) >= 1
+        assert result2["data"][0]["code"] == "600519"
+
+    def test_notify_returns_ok(self):
+        result = execute_tool("notify", {"message": "测试消息", "level": "info"})
+        assert result["ok"] is True

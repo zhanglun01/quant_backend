@@ -84,6 +84,17 @@ def init_db():
             create_time    TEXT,
             market         TEXT
         );
+
+        CREATE TABLE IF NOT EXISTS recommendations (
+            id             INTEGER PRIMARY KEY AUTOINCREMENT,
+            code           TEXT NOT NULL,
+            name           TEXT,
+            reason         TEXT,
+            score          REAL,
+            signal         TEXT DEFAULT '',
+            backtest_return REAL DEFAULT 0.0,
+            created_at     TEXT
+        );
     """)
     # 旧版本 stock_list 无 market 列，兼容迁移
     try:
@@ -325,6 +336,42 @@ def load_real_orders(limit: int = 100) -> pd.DataFrame:
     )
     conn.close()
     return df
+
+
+# ─── 推荐记录存储函数 ──────────────────────────────────────────────────────────
+
+
+def save_recommendation(code: str, name: str, reason: str, score: float,
+                         signal: str = "", backtest_return: float = 0.0) -> dict:
+    from datetime import datetime
+    conn = _get_conn()
+    cur = conn.execute(
+        """INSERT INTO recommendations (code, name, reason, score, signal, backtest_return, created_at)
+           VALUES (?,?,?,?,?,?,?)""",
+        (code, name, reason, score, signal, backtest_return,
+         datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+    )
+    conn.commit()
+    rec_id = cur.lastrowid
+    conn.close()
+    return {"id": rec_id, "code": code, "name": name, "score": score}
+
+
+def get_recommendations(limit: int = 20) -> list:
+    conn = _get_conn()
+    rows = conn.execute(
+        """SELECT id, code, name, reason, score, signal, backtest_return, created_at
+           FROM recommendations ORDER BY created_at DESC LIMIT ?""",
+        (limit,),
+    ).fetchall()
+    conn.close()
+    return [
+        {
+            "id": r[0], "code": r[1], "name": r[2], "reason": r[3],
+            "score": r[4], "signal": r[5], "backtest_return": r[6], "created_at": r[7],
+        }
+        for r in rows
+    ]
 
 
 # 初始化数据库
