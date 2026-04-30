@@ -1,6 +1,7 @@
 """Agent tools 单元测试"""
 import pytest
 import sys, os
+import pandas as pd
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../.."))
 
 from app.agent.tools import TOOLS, execute_tool
@@ -29,9 +30,6 @@ class TestToolSchemas:
         assert "Unknown tool" in result["error"]
 
 
-import pandas as pd
-
-
 class TestGetStockList:
     def test_returns_list_of_dicts(self, mock_stock_list_df, mocker):
         mocker.patch("app.agent.tools._raw_get_stock_list", return_value=mock_stock_list_df)
@@ -58,8 +56,7 @@ class TestGetStockList:
 
 class TestScreenStocks:
     def test_fundamental_filter_applied(self, mock_spot_df, mock_stock_list_df, mocker):
-        import akshare as ak
-        mocker.patch.object(ak, "stock_zh_a_spot_em", return_value=mock_spot_df)
+        mocker.patch("akshare.stock_zh_a_spot_em", return_value=mock_spot_df)
         mocker.patch("app.agent.tools._get_cached_data",
                      return_value=pd.DataFrame())  # 技术筛选将跳过空数据
         symbols = mock_stock_list_df["code"].tolist()

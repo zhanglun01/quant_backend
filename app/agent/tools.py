@@ -176,6 +176,10 @@ def _get_stock_list(market: str = "A") -> list:
         df = df[df["market"] == "A股"]
     elif market == "HK":
         df = df[df["market"] == "港股"]
+    elif market == "all":
+        pass  # return all, no filter
+    else:
+        raise ValueError(f"Unsupported market value: {market!r}")
     return df[["code", "name", "market"]].to_dict("records")
 
 
@@ -191,9 +195,9 @@ def _screen_stocks(symbols: list, criteria: dict = None, top_n: int = 50) -> lis
 
     # Step 1：抓取实时行情，做基本面筛选
     try:
-        df_spot = ak.stock_zh_a_spot_em()
-    except Exception:
-        return []
+        df_spot = ak.stock_zh_a_spot_em().copy()
+    except Exception as e:
+        raise RuntimeError(f"Failed to fetch spot data: {e}") from e
 
     # 只处理请求的 symbols
     df_spot["_code"] = df_spot["代码"].astype(str).str.strip()
