@@ -65,7 +65,7 @@ class AgentRunner:
                 if block.name == "notify" and progress_cb:
                     msg = block.input.get("message", "")
                     progress_cb(msg)
-                elif block.name not in ("notify",) and progress_cb:
+                elif progress_cb:
                     progress_cb(f"[{block.name}] {list(block.input.keys())}")
 
                 result = execute_tool(block.name, block.input)
@@ -80,9 +80,11 @@ class AgentRunner:
                     "content":     str(result),
                 })
 
+            if not tool_results:
+                break  # no tools to dispatch — exit regardless of stop_reason
             messages.append({"role": "user", "content": tool_results})
 
-        # 更新历史（保留最近 40 轮，避免 context 过长）
+        # 保留最近 80 条消息，避免 context 过长
         self._histories[mode] = messages[-80:]
 
 

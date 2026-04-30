@@ -39,6 +39,8 @@ class TestAgentRunnerSingleTurn:
         with patch.object(runner.client.messages, "stream", return_value=mock_stream):
             runner.execute("第一轮", "chat", {})
         assert len(runner._histories["chat"]) == 2  # user + assistant
+        assert runner._histories["chat"][0]["role"] == "user"
+        assert runner._histories["chat"][1]["role"] == "assistant"
 
     def test_mode_histories_isolated(self, runner):
         """不同模式的 history 互不影响"""
@@ -57,20 +59,13 @@ class TestAgentRunnerToolUse:
         tool_block = make_tool_use_block("notify", {"message": "开始分析", "level": "info"})
         text_block = make_text_block("分析完成。")
 
-        # 第一次：tool_use
         stream1 = make_mock_claude_response([tool_block], stop_reason="tool_use")
-        # 第二次：end_turn
         stream2 = make_mock_claude_response([text_block], stop_reason="end_turn")
 
         progress_msgs = []
-        call_count = [0]
-
-        def mock_stream_factory(**kwargs):
-            call_count[0] += 1
-            return stream1 if call_count[0] == 1 else stream2
 
         with patch.object(runner.client.messages, "stream",
-                          side_effect=mock_stream_factory):
+                          side_effect=[stream1, stream2]):
             runner.execute(
                 task="开始",
                 mode="auto",
@@ -78,8 +73,6 @@ class TestAgentRunnerToolUse:
                 progress_cb=progress_msgs.append,
             )
 
-        assert call_count[0] == 2
-        # notify 工具触发了 progress_cb
         assert any("开始分析" in m for m in progress_msgs)
 
     def test_save_recommendation_triggers_result_cb(self, runner, tmp_path, mocker):
@@ -97,14 +90,9 @@ class TestAgentRunnerToolUse:
         stream2 = make_mock_claude_response([text_block], stop_reason="end_turn")
 
         results = []
-        call_count = [0]
-
-        def mock_stream_factory(**kwargs):
-            call_count[0] += 1
-            return stream1 if call_count[0] == 1 else stream2
 
         with patch.object(runner.client.messages, "stream",
-                          side_effect=mock_stream_factory):
+                          side_effect=[stream1, stream2]):
             runner.execute(
                 task="推荐股票",
                 mode="auto",
