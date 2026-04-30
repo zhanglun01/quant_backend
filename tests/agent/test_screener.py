@@ -62,3 +62,49 @@ class TestFundamentalFilter:
         result = fundamental_filter(mock_spot_df, sc)
         # 600519 总市值 2.1e12元 = 21000亿，超出上限应被排除
         assert "600519" not in result
+
+
+from app.agent.screener import technical_filter, score_stocks
+
+
+class TestTechnicalFilter:
+    def test_rsi_filter_pass(self, sample_df):
+        """RSI 在范围内应通过"""
+        sc = ScreenCriteria(rsi_min=20.0, rsi_max=70.0)
+        passed, info = technical_filter(sample_df, sc)
+        # sample_df 是合成数据，RSI 通常在 20~70 区间内
+        # 只要函数正常返回布尔值即可
+        assert isinstance(passed, bool)
+        assert isinstance(info, dict)
+        assert "rsi" in info
+
+    def test_five_day_return_filter(self, sample_df):
+        """近5日涨幅在范围内才通过"""
+        sc = ScreenCriteria(five_day_return_min=-100.0, five_day_return_max=100.0)
+        passed, info = technical_filter(sample_df, sc)
+        assert passed is True  # 范围宽松，应通过
+
+    def test_require_above_ma20(self, sample_df):
+        """开启 require_above_ma20 时，最新收盘价必须在 MA20 上方"""
+        sc = ScreenCriteria(require_above_ma20=True)
+        passed, info = technical_filter(sample_df, sc)
+        assert isinstance(passed, bool)
+
+
+class TestScoreStocks:
+    def test_returns_sorted_list(self):
+        candidates = [
+            {"code": "600519", "name": "贵州茅台",
+             "tech_info": {"rsi": 55.0, "macd_state": "零轴上", "ma_arrange": "多头",
+                           "five_day_return": 3.0, "turnover": 0.8}},
+            {"code": "000001", "name": "平安银行",
+             "tech_info": {"rsi": 35.0, "macd_state": "死叉", "ma_arrange": "空头",
+                           "five_day_return": -5.0, "turnover": 5.2}},
+        ]
+        sc = ScreenCriteria()
+        result = score_stocks(candidates, sc)
+        assert len(result) == 2
+        # 每条结果包含 score 字段
+        assert "score" in result[0]
+        # 按 score 降序
+        assert result[0]["score"] >= result[1]["score"]

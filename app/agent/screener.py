@@ -115,3 +115,128 @@ def fundamental_filter(df_spot: pd.DataFrame, criteria: ScreenCriteria) -> List[
         df = df[(pb > 0) & (pb <= criteria.pb_max)]
 
     return df["_code"].tolist()
+
+
+from app.core.indicators import add_all_indicators
+
+
+def technical_filter(df: pd.DataFrame, criteria: ScreenCriteria):
+    """
+    对日线数据做技术面筛选。
+    返回 (passed: bool, info: dict)，info 包含各指标当前值。
+    """
+    df = add_all_indicators(df.copy())
+    df = df.dropna(subset=["close"]).reset_index(drop=True)
+
+    if len(df) < 30:
+        return False, {}
+
+    last = df.iloc[-1]
+    prev5 = df.tail(5)
+    info = {}
+
+    # ── RSI ──────────────────────────────────────────────────
+    rsi_val = float(last.get("rsi14", 50.0))
+    info["rsi"] = round(rsi_val, 2)
+    if not (criteria.rsi_min <= rsi_val <= criteria.rsi_max):
+        return False, info
+
+    # ── 近5日涨幅 ──────────────────────────────────────────────
+    if len(prev5) >= 2:
+        five_day_ret = float(
+            (last["close"] - prev5.iloc[0]["close"]) / prev5.iloc[0]["close"] * 100
+        )
+    else:
+        five_day_ret = 0.0
+    info["five_day_return"] = round(five_day_ret, 2)
+    if not (criteria.five_day_return_min <= five_day_ret <= criteria.five_day_return_max):
+        return False, info
+
+    # ── MACD 状态 ─────────────────────────────────────────────
+    macd_state = _get_macd_state(last)
+    info["macd_state"] = macd_state
+    if criteria.macd_states and macd_state not in criteria.macd_states:
+        return False, info
+
+    # ── 均线排列 ───────────────────────────────────────────────
+    ma_arr = _get_ma_arrange(df)
+    info["ma_arrange"] = ma_arr
+    if criteria.ma_arrange and ma_arr not in criteria.ma_arrange:
+        return False, info
+
+    # ── 价格在 MA20 上方 ──────────────────────────────────────
+    if criteria.require_above_ma20 and "ma20" in df.columns:
+        if last["close"] < last["ma20"]:
+            return False, info
+
+    # ── 缩量回调 ──────────────────────────────────────────────
+    if criteria.require_volume_pullback and "vol_ma20" in df.columns:
+        recent3_vol = df.tail(3)["volume"]
+        vol_ma20 = last["vol_ma20"]
+        if not (recent3_vol < vol_ma20).all():
+            return False, info
+
+    return True, info
+
+
+def _get_macd_state(last) -> str:
+    dif = last.get("macd_dif", 0)
+    dea = last.get("macd_dea", 0)
+    if pd.isna(dif) or pd.isna(dea):
+        return "未知"
+    if dif > dea and dif > 0:
+        return "零轴上"
+    if dif > dea and dif <= 0:
+        return "金叉"
+    if dif < dea and dif < 0:
+        return "零轴下"
+    return "死叉"
+
+
+def _get_ma_arrange(df) -> str:
+    if "ma5" not in df.columns or "ma20" not in df.columns:
+        return "未知"
+    last = df.iloc[-1]
+    ma5, ma20 = last.get("ma5"), last.get("ma20")
+    if pd.isna(ma5) or pd.isna(ma20):
+        return "未知"
+    if ma5 > ma20:
+        return "多头"
+    return "空头"
+
+
+def score_stocks(candidates: list, criteria: ScreenCriteria) -> list:
+    """
+    对通过筛选的候选股票加权评分并降序排列。
+    candidates: [{"code", "name", "tech_info": {...}, "backtest_sharpe"?: float}, ...]
+    返回追加了 "score" 字段的列表，按 score 降序。
+    """
+    for item in candidates:
+        info = item.get("tech_info", {})
+        score = 0.0
+
+        # RSI 适中度（40~60 最佳，得满分）
+        rsi = info.get("rsi", 50.0)
+        rsi_score = max(0.0, 1.0 - abs(rsi - 50.0) / 30.0)
+        score += rsi_score * 20.0
+
+        # 近5日涨幅（回调约 -5% ~ +3% 最佳）
+        ret = info.get("five_day_return", 0.0)
+        ret_score = max(0.0, 1.0 - abs(ret + 1.0) / 8.0)  # 以 -1% 为中心
+        score += ret_score * 15.0
+
+        # MACD 状态加分
+        macd_bonus = {"零轴上": 20.0, "金叉": 15.0, "死叉": 5.0, "零轴下": 0.0}
+        score += macd_bonus.get(info.get("macd_state", ""), 5.0)
+
+        # 均线排列加分
+        ma_bonus = {"多头": 20.0, "空头": 0.0}
+        score += ma_bonus.get(info.get("ma_arrange", ""), 5.0)
+
+        # 回测夏普比率（若有）
+        sharpe = item.get("backtest_sharpe", 0.0) or 0.0
+        score += min(sharpe * 10.0, 25.0)
+
+        item["score"] = round(score, 2)
+
+    return sorted(candidates, key=lambda x: x["score"], reverse=True)
