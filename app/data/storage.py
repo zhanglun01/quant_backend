@@ -93,6 +93,9 @@ def init_db():
             score          REAL,
             signal         TEXT DEFAULT '',
             backtest_return REAL DEFAULT 0.0,
+            consensus      TEXT DEFAULT '',
+            confidence     REAL DEFAULT 0.0,
+            strategy_signals TEXT DEFAULT '',
             created_at     TEXT
         );
     """)
@@ -102,6 +105,17 @@ def init_db():
         conn.commit()
     except Exception:
         pass  # 列已存在，忽略
+    # 旧版本 recommendations 无 consensus/confidence/strategy_signals 列，兼容迁移
+    for col_def in [
+        "ALTER TABLE recommendations ADD COLUMN consensus TEXT DEFAULT ''",
+        "ALTER TABLE recommendations ADD COLUMN confidence REAL DEFAULT 0.0",
+        "ALTER TABLE recommendations ADD COLUMN strategy_signals TEXT DEFAULT ''",
+    ]:
+        try:
+            cur.execute(col_def)
+            conn.commit()
+        except Exception:
+            pass  # 列已存在，忽略
     conn.commit()
     conn.close()
 
@@ -342,36 +356,63 @@ def load_real_orders(limit: int = 100) -> pd.DataFrame:
 
 
 def save_recommendation(code: str, name: str, reason: str, score: float,
-                         signal: str = "", backtest_return: float = 0.0) -> dict:
+                         signal: str = "", backtest_return: float = 0.0,
+                         consensus: str = "", confidence: float = 0.0,
+                         strategy_signals=None) -> dict:
+    import json
     from datetime import datetime
+    signals_str = json.dumps(strategy_signals, ensure_ascii=False) if strategy_signals else ""
     conn = _get_conn()
     cur = conn.execute(
-        """INSERT INTO recommendations (code, name, reason, score, signal, backtest_return, created_at)
-           VALUES (?,?,?,?,?,?,?)""",
+        """INSERT INTO recommendations
+               (code, name, reason, score, signal, backtest_return,
+                consensus, confidence, strategy_signals, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?)""",
         (code, name, reason, score, signal, backtest_return,
+         consensus, confidence, signals_str,
          datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
     )
     conn.commit()
     rec_id = cur.lastrowid
     conn.close()
-    return {"id": rec_id, "code": code, "name": name, "score": score}
+    return {
+        "id": rec_id,
+        "code": code,
+        "name": name,
+        "reason": reason,
+        "score": score,
+        "signal": signal,
+        "backtest_return": backtest_return,
+        "consensus": consensus,
+        "confidence": confidence,
+        "strategy_signals": strategy_signals or {},
+    }
 
 
 def get_recommendations(limit: int = 20) -> list:
+    import json
     conn = _get_conn()
     rows = conn.execute(
-        """SELECT id, code, name, reason, score, signal, backtest_return, created_at
+        """SELECT id, code, name, reason, score, signal, backtest_return,
+                  consensus, confidence, strategy_signals, created_at
            FROM recommendations ORDER BY created_at DESC LIMIT ?""",
         (limit,),
     ).fetchall()
     conn.close()
-    return [
-        {
+    result = []
+    for r in rows:
+        signals_raw = r[9] or ""
+        try:
+            signals = json.loads(signals_raw) if signals_raw else {}
+        except Exception:
+            signals = {}
+        result.append({
             "id": r[0], "code": r[1], "name": r[2], "reason": r[3],
-            "score": r[4], "signal": r[5], "backtest_return": r[6], "created_at": r[7],
-        }
-        for r in rows
-    ]
+            "score": r[4], "signal": r[5], "backtest_return": r[6],
+            "consensus": r[7] or "", "confidence": r[8] or 0.0,
+            "strategy_signals": signals, "created_at": r[10],
+        })
+    return result
 
 
 # 初始化数据库

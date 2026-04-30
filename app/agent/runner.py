@@ -1,6 +1,7 @@
 """AgentRunner + AgentWorker — 多厂商支持"""
 from __future__ import annotations
 import json
+import threading
 from typing import Callable, Optional
 
 import anthropic
@@ -50,20 +51,26 @@ class AgentRunner:
         criteria: dict,
         progress_cb: Optional[Callable[[str], None]] = None,
         result_cb:   Optional[Callable[[dict], None]] = None,
+        stop_check:  Optional[Callable[[], bool]] = None,
     ):
         if self.provider == "anthropic":
-            self._execute_anthropic(task, mode, criteria, progress_cb, result_cb)
+            self._execute_anthropic(task, mode, criteria, progress_cb, result_cb, stop_check)
         else:
-            self._execute_openai(task, mode, criteria, progress_cb, result_cb)
+            self._execute_openai(task, mode, criteria, progress_cb, result_cb, stop_check)
 
     # ── Anthropic ──────────────────────────────────────────────────────────
 
-    def _execute_anthropic(self, task, mode, criteria, progress_cb, result_cb):
+    def _execute_anthropic(self, task, mode, criteria, progress_cb, result_cb, stop_check=None):
         system   = get_system_prompt(mode, criteria)
         history  = self._histories.get(mode, [])
         messages = history + [{"role": "user", "content": task}]
 
         while True:
+            if stop_check and stop_check():
+                if progress_cb:
+                    progress_cb("⏹ 已手动停止分析")
+                break
+
             with self.client.messages.stream(
                 model=self.model,
                 max_tokens=4096,
@@ -99,13 +106,19 @@ class AgentRunner:
 
             if not tool_results:
                 break
+
+            if stop_check and stop_check():
+                if progress_cb:
+                    progress_cb("⏹ 已手动停止分析")
+                break
+
             messages.append({"role": "user", "content": tool_results})
 
         self._histories[mode] = messages[-80:]
 
     # ── OpenAI-compatible ──────────────────────────────────────────────────
 
-    def _execute_openai(self, task, mode, criteria, progress_cb, result_cb):
+    def _execute_openai(self, task, mode, criteria, progress_cb, result_cb, stop_check=None):
         system   = get_system_prompt(mode, criteria)
         history  = self._histories.get(mode, [])
         messages = [{"role": "system", "content": system}] + history + [
@@ -114,6 +127,11 @@ class AgentRunner:
         oai_tools = get_openai_tools()
 
         while True:
+            if stop_check and stop_check():
+                if progress_cb:
+                    progress_cb("⏹ 已手动停止分析")
+                break
+
             response = self.client.chat.completions.create(
                 model=self.model,
                 max_tokens=4096,
@@ -124,8 +142,13 @@ class AgentRunner:
             msg     = response.choices[0].message
             finish  = response.choices[0].finish_reason
 
-            messages.append({"role": "assistant", "content": msg.content or "",
-                              "tool_calls": [tc.model_dump() for tc in (msg.tool_calls or [])]})
+            assistant_msg: dict = {"role": "assistant", "content": msg.content or ""}
+            if msg.tool_calls:
+                assistant_msg["tool_calls"] = [tc.model_dump() for tc in msg.tool_calls]
+            # DeepSeek R1 / thinking models require reasoning_content echoed back
+            if getattr(msg, "reasoning_content", None):
+                assistant_msg["reasoning_content"] = msg.reasoning_content
+            messages.append(assistant_msg)
 
             if finish != "tool_calls" or not msg.tool_calls:
                 break
@@ -149,6 +172,11 @@ class AgentRunner:
                     "content":      str(result),
                 })
 
+            if stop_check and stop_check():
+                if progress_cb:
+                    progress_cb("⏹ 已手动停止分析")
+                break
+
         # 去掉 system 消息再存历史
         self._histories[mode] = [m for m in messages if m.get("role") != "system"][-80:]
 
@@ -167,6 +195,11 @@ class AgentWorker(QThread):
         self.task     = task
         self.mode     = mode
         self.criteria = criteria
+        self._stop_event = threading.Event()
+
+    def request_stop(self):
+        """协作式停止：在当前 LLM 调用/工具调用完成后停止。"""
+        self._stop_event.set()
 
     def run(self):
         try:
@@ -176,6 +209,7 @@ class AgentWorker(QThread):
                 criteria=self.criteria,
                 progress_cb=self.progress_signal.emit,
                 result_cb=self.result_signal.emit,
+                stop_check=self._stop_event.is_set,
             )
         except Exception as e:
             self.error_signal.emit(str(e))

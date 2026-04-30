@@ -12,8 +12,8 @@ class TestToolSchemas:
         names = {t["name"] for t in TOOLS}
         required = {
             "get_stock_list", "screen_stocks", "run_technical_analysis",
-            "run_backtest", "run_strategy_signals", "save_recommendation",
-            "notify", "get_saved_results",
+            "run_backtest", "run_strategy_signals", "run_strategy_consensus",
+            "save_recommendation", "notify", "get_saved_results",
         }
         assert required == names
 

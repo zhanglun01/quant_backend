@@ -128,10 +128,10 @@ class BollingerStrategy(BaseStrategy):
 
     def generate_signals(self, df):
         signal = pd.Series(0, index=df.index)
-        # 触及下轨买入
-        buy = (df["close"] <= df["boll_dn"]) & (df["close"].shift(1) > df["boll_dn"].shift(1))
-        # 触及上轨卖出
-        sell = (df["close"] >= df["boll_up"]) & (df["close"].shift(1) < df["boll_up"].shift(1))
+        # 均值回归入场：价格从下轨外侧收回（确认反弹）
+        buy = (df["close"] > df["boll_dn"]) & (df["close"].shift(1) <= df["boll_dn"].shift(1))
+        # 均值回归离场：价格从上轨外侧收回（确认见顶）
+        sell = (df["close"] < df["boll_up"]) & (df["close"].shift(1) >= df["boll_up"].shift(1))
         signal[buy] = 1
         signal[sell] = -1
         return signal
@@ -198,10 +198,10 @@ class TrendPullbackStrategy(BaseStrategy):
         rsi_exit_oversold = (df[rsi_col] > oversold) & (df[rsi_col].shift(1) <= oversold)
         buy = in_uptrend & rsi_exit_oversold
 
-        # 卖出：RSI 超买回落 OR MA10 连续下行（趋势破坏）
+        # 卖出：RSI 超买回落 OR MA10 死叉 MA20（趋势真正破坏，而非每日微小下行）
         rsi_exit_overbought = (df[rsi_col] < overbought) & (df[rsi_col].shift(1) >= overbought)
-        ma_falling = (df[ma_col] < df[ma_col].shift(1)) & (df[ma_col].shift(1) < df[ma_col].shift(2))
-        sell = rsi_exit_overbought | ma_falling
+        ma_death_cross = (df[ma_col] < df[ma2_col]) & (df[ma_col].shift(1) >= df[ma2_col].shift(1))
+        sell = rsi_exit_overbought | ma_death_cross
 
         signal[buy] = 1
         signal[sell] = -1
@@ -210,12 +210,11 @@ class TrendPullbackStrategy(BaseStrategy):
 
 
 class VolumeMACrossStrategy(BaseStrategy):
-    """量价均线组合策略（价格均线金叉 + 成交量放量确认）"""
+    """量价均线组合策略（价格均线金叉 + 成交量放量确认买入；死叉直接卖出）"""
 
     def prepare(self, df):
         fast = self.config.params.get("fast_period", 5)
         slow = self.config.params.get("slow_period", 20)
-        vol_mult = self.config.params.get("vol_multiplier", 1.5)
         df = add_ma(df, [fast, slow])
         df = add_volume_ma(df, [20])
         return df
@@ -223,11 +222,12 @@ class VolumeMACrossStrategy(BaseStrategy):
     def generate_signals(self, df):
         fast = self.config.params.get("fast_period", 5)
         slow = self.config.params.get("slow_period", 20)
-        vol_mult = self.config.params.get("vol_multiplier", 1.5)
+        vol_mult = self.config.params.get("vol_multiplier", 1.2)
         fa, sl = f"ma{fast}", f"ma{slow}"
         signal = pd.Series(0, index=df.index)
         cross_up = (df[fa] > df[sl]) & (df[fa].shift(1) <= df[sl].shift(1))
         cross_dn = (df[fa] < df[sl]) & (df[fa].shift(1) >= df[sl].shift(1))
+        # 买入需量能放大确认；卖出只需死叉，无需量能条件
         volume_confirm = df["volume"] > df["vol_ma20"] * vol_mult
         signal[cross_up & volume_confirm] = 1
         signal[cross_dn] = -1
@@ -252,7 +252,7 @@ DEFAULT_PARAMS = {
     "rsi": {"period": 14, "oversold": 30, "overbought": 70},
     "bollinger": {"period": 20, "std_mult": 2.0},
     "kdj": {"period": 9, "oversold": 20, "overbought": 80},
-    "vol_ma_cross": {"fast_period": 5, "slow_period": 20, "vol_multiplier": 1.5},
+    "vol_ma_cross": {"fast_period": 5, "slow_period": 20, "vol_multiplier": 1.2},
     "trend_pullback": {"trend_period": 10, "rsi_period": 7, "oversold": 42, "overbought": 72, "slope_window": 5},
 }
 

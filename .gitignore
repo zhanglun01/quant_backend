@@ -39,6 +39,8 @@ htmlcov/
 
 # MES project (unrelated to this tool)
 前后悬自制项目MES系统方案/
+docs/测试用例_*
+info/
 
 # Superpowers planning docs (local workflow only)
 docs/superpowers/

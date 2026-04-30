@@ -6,7 +6,7 @@ from typing import List, Optional
 import numpy as np
 import pandas as pd
 
-from app.config import DEFAULT_INITIAL_CAPITAL, DEFAULT_COMMISSION, DEFAULT_SLIPPAGE
+from app.config import DEFAULT_INITIAL_CAPITAL, DEFAULT_COMMISSION, DEFAULT_SLIPPAGE, DEFAULT_STAMP_DUTY
 from app.core.strategy import BaseStrategy, StrategyConfig, build_strategy
 
 
@@ -48,6 +48,7 @@ def run_backtest(
     initial_capital: float = DEFAULT_INITIAL_CAPITAL,
     commission: float = DEFAULT_COMMISSION,
     slippage: float = DEFAULT_SLIPPAGE,
+    stamp_duty: float = DEFAULT_STAMP_DUTY,
 ) -> BacktestResult:
     """
     执行回测。
@@ -57,8 +58,9 @@ def run_backtest(
     strategy        : 已构建的策略实例
     df              : 包含 OHLCV 的 DataFrame（date, open, high, low, close, volume）
     initial_capital : 初始资金
-    commission      : 双边手续费率（单边）
+    commission      : 单边佣金率（买卖双边各扣一次）
     slippage        : 滑点率（买入时加，卖出时减）
+    stamp_duty      : 印花税率（仅卖出单边扣除，A股 0.1%）
     """
     # 1. 生成信号
     data = strategy.run(df.copy())
@@ -76,14 +78,18 @@ def run_backtest(
     trades: List[Trade] = []
     equity = []
 
+    # 信号前移一日：收盘产生信号 → 次日开盘执行，消除未来函数
+    exec_signal_arr = data["signal"].shift(1).fillna(0).astype(int).values
+
     for i, row in data.iterrows():
         date_str = str(row["date"])[:10]
-        close = row["close"]
-        signal = row.get("signal", 0)
+        open_price = float(row["open"])   # 执行价格（次日开盘）
+        close = float(row["close"])       # 当日收盘用于权益估值
+        exec_signal = int(exec_signal_arr[i])
 
-        # ──── 止盈止损检查（持仓中） ────
+        # ──── 止盈止损检查（持仓中，以今日开盘价触发） ────
         if position > 0:
-            pnl_pct = (close - entry_price) / entry_price
+            pnl_pct = (open_price - entry_price) / entry_price
             hold_days = i - entry_idx
             exit_reason = None
 
@@ -93,12 +99,14 @@ def run_backtest(
                 exit_reason = "止盈"
             elif cfg.max_hold_days > 0 and hold_days >= cfg.max_hold_days:
                 exit_reason = "超时"
-            elif signal == -1:
+            elif exec_signal == -1 and i > entry_idx:  # T+1：买入当天不可卖出
                 exit_reason = "卖出信号"
 
             if exit_reason:
-                sell_price = close * (1 - slippage)
-                proceeds = position * sell_price * (1 - commission)
+                sell_price = open_price * (1 - slippage)
+                # 卖出总成本 = 佣金 + 印花税（A股卖出单边）
+                sell_cost_rate = commission + stamp_duty
+                proceeds = position * sell_price * (1 - sell_cost_rate)
                 cash += proceeds
                 pnl = proceeds - position * entry_price * (1 + commission)
                 trades.append(Trade(
@@ -116,9 +124,9 @@ def run_backtest(
                 entry_date = None
                 entry_idx = -1
 
-        # ──── 买入 ────
-        if signal == 1 and position == 0 and cash > 0:
-            buy_price = close * (1 + slippage)
+        # ──── 买入（基于昨日买入信号，今日开盘成交）────
+        if exec_signal == 1 and position == 0 and cash > 0:
+            buy_price = open_price * (1 + slippage)
             shares = int(cash * 0.95 / buy_price / 100) * 100  # 按手购买（100股/手）
             if shares > 0:
                 cost = shares * buy_price * (1 + commission)
@@ -129,14 +137,15 @@ def run_backtest(
                     entry_date = date_str
                     entry_idx = i
 
-        # 当日权益
+        # 当日权益（用收盘价估值）
         equity.append(cash + position * close)
 
     # 强制平仓（回测结束）
     if position > 0:
         close = data.iloc[-1]["close"]
         sell_price = close * (1 - slippage)
-        proceeds = position * sell_price * (1 - commission)
+        sell_cost_rate = commission + stamp_duty
+        proceeds = position * sell_price * (1 - sell_cost_rate)
         cash += proceeds
         pnl_pct = (sell_price - entry_price) / entry_price
         pnl = proceeds - position * entry_price * (1 + commission)

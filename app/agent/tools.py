@@ -102,6 +102,17 @@ TOOLS = [
         },
     },
     {
+        "name": "run_strategy_consensus",
+        "description": "对单只股票同时运行全部7种内置策略，返回每种策略的买卖信号及多空共识评分。",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "symbol": {"type": "string", "description": "股票代码"},
+            },
+            "required": ["symbol"],
+        },
+    },
+    {
         "name": "save_recommendation",
         "description": "将推荐结果存入本地数据库，供后续查询。",
         "input_schema": {
@@ -113,6 +124,9 @@ TOOLS = [
                 "score":            {"type": "number"},
                 "signal":           {"type": "string"},
                 "backtest_return":  {"type": "number"},
+                "consensus":        {"type": "string", "description": "多策略共识标签，如 强烈看涨/看涨/中性/看跌/强烈看跌"},
+                "confidence":       {"type": "number", "description": "共识置信度 0~100"},
+                "strategy_signals": {"type": "object", "description": "7种策略各自信号，如 {ma_cross: 买入, macd: 无信号, ...}"},
             },
             "required": ["code", "name", "reason", "score"],
         },
@@ -276,7 +290,11 @@ def _run_backtest(symbol: str, strategy_type: str = "best") -> dict:
         except Exception:
             continue
 
-        if best_result is None or bt.sharpe_ratio > best_result.sharpe_ratio:
+        if best_result is None or (
+            # 优先选有实际交易的策略；同为有交易时取夏普最高
+            (bt.total_trades > 0 and best_result.total_trades == 0) or
+            (bt.total_trades > 0 and bt.sharpe_ratio > best_result.sharpe_ratio)
+        ):
             best_result = bt
             best_strategy = stype
 
@@ -314,7 +332,8 @@ def _run_strategy_signals(symbol: str, strategy_type: str) -> dict:
     )
     strategy = build_strategy(cfg)
     df_out = strategy.run(df)
-    last_signal = int(df_out["signal"].iloc[-1])
+    sig_state = df_out["signal"].replace(0, float("nan")).ffill().fillna(0)
+    last_signal = int(sig_state.iloc[-1])
     signal_map = {1: "买入", -1: "卖出", 0: "无信号"}
     return {
         "symbol":        symbol,
@@ -324,12 +343,76 @@ def _run_strategy_signals(symbol: str, strategy_type: str) -> dict:
     }
 
 
+@_register("run_strategy_consensus")
+def _run_strategy_consensus(symbol: str) -> dict:
+    from app.core.strategy import STRATEGY_REGISTRY, DEFAULT_PARAMS, StrategyConfig, build_strategy
+    df = _get_cached_data(symbol)
+    if df.empty or len(df) < 30:
+        return {"symbol": symbol, "error": "数据不足", "consensus": "中性", "confidence": 0.0,
+                "buy_count": 0, "sell_count": 0, "neutral_count": 0, "signals": {}}
+
+    latest_close = round(float(df["close"].iloc[-1]), 2)
+    signal_map = {1: "买入", -1: "卖出", 0: "无信号"}
+    signals = {}
+    buy_count = sell_count = neutral_count = 0
+
+    for stype, (sname, _) in STRATEGY_REGISTRY.items():
+        try:
+            cfg = StrategyConfig(
+                name=sname,
+                strategy_type=stype,
+                params=DEFAULT_PARAMS.get(stype, {}),
+            )
+            strategy = build_strategy(cfg)
+            df_out = strategy.run(df)
+            # forward-fill: strategies emit events only on crossover day (1/-1);
+            # ffill gives the current position state rather than "no event today" (0)
+            sig_state = df_out["signal"].replace(0, float("nan")).ffill().fillna(0)
+            last = int(sig_state.iloc[-1])
+        except Exception:
+            last = 0
+        label = signal_map.get(last, "无信号")
+        signals[stype] = label
+        if last == 1:
+            buy_count += 1
+        elif last == -1:
+            sell_count += 1
+        else:
+            neutral_count += 1
+
+    total = len(STRATEGY_REGISTRY)
+    if buy_count >= 5:
+        consensus, confidence = "强烈看涨", round(buy_count / total * 100, 1)
+    elif buy_count >= 4:
+        consensus, confidence = "看涨", round(buy_count / total * 100, 1)
+    elif sell_count >= 5:
+        consensus, confidence = "强烈看跌", round(sell_count / total * 100, 1)
+    elif sell_count >= 4:
+        consensus, confidence = "看跌", round(sell_count / total * 100, 1)
+    else:
+        consensus, confidence = "中性", 0.0
+
+    return {
+        "symbol":        symbol,
+        "latest_close":  latest_close,
+        "signals":       signals,
+        "buy_count":     buy_count,
+        "sell_count":    sell_count,
+        "neutral_count": neutral_count,
+        "consensus":     consensus,
+        "confidence":    confidence,
+    }
+
+
 @_register("save_recommendation")
 def _save_recommendation(code: str, name: str, reason: str, score: float,
-                          signal: str = "", backtest_return: float = 0.0) -> dict:
+                          signal: str = "", backtest_return: float = 0.0,
+                          consensus: str = "", confidence: float = 0.0,
+                          strategy_signals: dict = None) -> dict:
     from app.data.storage import save_recommendation, init_db
     init_db()  # needed for test isolation: ensures schema exists under patched DB_PATH
-    return save_recommendation(code, name, reason, score, signal, backtest_return)
+    return save_recommendation(code, name, reason, score, signal, backtest_return,
+                               consensus, confidence, strategy_signals)
 
 
 @_register("get_saved_results")

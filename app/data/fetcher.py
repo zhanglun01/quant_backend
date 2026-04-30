@@ -1,5 +1,7 @@
 """A 股 / 港股历史行情数据抓取 —— 基于 akshare"""
 import logging
+import threading
+import time
 from datetime import datetime
 from typing import Optional
 
@@ -7,6 +9,13 @@ import pandas as pd
 import akshare as ak
 
 logger = logging.getLogger(__name__)
+
+_stock_list_lock = threading.Lock()
+_a_cache: Optional[pd.DataFrame] = None
+_hk_cache: Optional[pd.DataFrame] = None
+_a_ts: float = 0.0
+_hk_ts: float = 0.0
+_CACHE_TTL = 3600  # 1 hour
 
 
 def _norm_date(d: str) -> str:
@@ -35,32 +44,53 @@ def _hk_symbol(code: str) -> str:
 
 
 def get_stock_list() -> pd.DataFrame:
-    """获取 A 股 + 港股全量股票列表，返回 DataFrame(code, name, market)"""
-    frames = []
+    """获取 A 股 + 港股全量股票列表，返回 DataFrame(code, name, market)。
+    A 股和港股各自独立缓存（1 小时 TTL），某一方失败不影响另一方，
+    且下次调用会自动重试失败的市场。"""
+    global _a_cache, _hk_cache, _a_ts, _hk_ts
+    now = time.time()
+    with _stock_list_lock:
+        frames = []
 
-    # A 股
-    try:
-        df_a = ak.stock_info_a_code_name()
-        df_a.columns = ["code", "name"]
-        df_a["code"] = df_a["code"].astype(str).str.zfill(6)
-        df_a["market"] = "A股"
-        frames.append(df_a)
-    except Exception as e:
-        logger.error(f"获取A股列表失败: {e}")
+        # A 股：仅在缓存过期或从未成功时重新获取
+        if _a_cache is None or (now - _a_ts) >= _CACHE_TTL:
+            try:
+                df_a = ak.stock_info_a_code_name()
+                df_a.columns = ["code", "name"]
+                df_a["code"] = df_a["code"].astype(str).str.zfill(6)
+                df_a["market"] = "A股"
+                _a_cache = df_a
+                _a_ts = now
+            except Exception as e:
+                logger.error(f"获取A股列表失败: {e}")
+        if _a_cache is not None:
+            frames.append(_a_cache)
 
-    # 港股（新浪实时行情，含中文名称）
-    try:
-        df_hk = ak.stock_hk_spot()
-        df_hk = df_hk[["代码", "中文名称"]].copy()
-        df_hk.columns = ["code", "name"]
-        df_hk["market"] = "港股"
-        frames.append(df_hk)
-    except Exception as e:
-        logger.error(f"获取港股列表失败: {e}")
+        # 港股：同上
+        if _hk_cache is None or (now - _hk_ts) >= _CACHE_TTL:
+            try:
+                df_hk = ak.stock_hk_spot()
+                df_hk = df_hk[["代码", "中文名称"]].copy()
+                df_hk.columns = ["code", "name"]
+                df_hk["market"] = "港股"
+                _hk_cache = df_hk
+                _hk_ts = now
+            except Exception as e:
+                logger.error(f"获取港股列表失败: {e}")
+        if _hk_cache is not None:
+            frames.append(_hk_cache)
 
-    if frames:
-        return pd.concat(frames, ignore_index=True)
-    return pd.DataFrame(columns=["code", "name", "market"])
+        if frames:
+            return pd.concat(frames, ignore_index=True)
+        return pd.DataFrame(columns=["code", "name", "market"])
+
+
+def invalidate_stock_list_cache():
+    """强制清除股票列表缓存（供测试或手动刷新使用）。"""
+    global _a_cache, _hk_cache, _a_ts, _hk_ts
+    with _stock_list_lock:
+        _a_cache = _hk_cache = None
+        _a_ts = _hk_ts = 0.0
 
 
 def _fetch_hk_daily(

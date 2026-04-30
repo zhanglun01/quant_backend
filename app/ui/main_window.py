@@ -65,6 +65,8 @@ class MainWindow(QMainWindow):
         self._update_status_bar()
 
         self._agent_panel.run_requested.connect(self._on_run_requested)
+        self._agent_panel.stop_requested.connect(self._on_stop_requested)
+        self._result_panel.import_to_pool.connect(self._agent_panel.set_pool_symbols)
 
     def _update_status_bar(self):
         has_key = bool(get_api_key())
@@ -101,20 +103,30 @@ class MainWindow(QMainWindow):
                 self._agent_panel.set_running(False)
                 return
 
-        self._result_panel.clear_results()
+        self._result_panel.clear_results(mode)
         self._agent_panel.set_running(True)
         self._status_bar.showMessage(f"Agent 运行中（模式：{mode}）...")
 
         self._worker = AgentWorker(self._runner, task, mode, criteria)
         self._worker.progress_signal.connect(self._agent_panel.append_progress)
-        self._worker.result_signal.connect(self._result_panel.add_recommendation)
+        _mode = mode  # capture for lambda
+        self._worker.result_signal.connect(
+            lambda data: self._result_panel.add_recommendation(data, _mode)
+        )
         self._worker.error_signal.connect(self._on_agent_error)
         self._worker.done_signal.connect(self._on_agent_done)
         self._worker.start()
 
+    def _on_stop_requested(self):
+        if self._worker and self._worker.isRunning():
+            self._worker.request_stop()
+            self._agent_panel.append_progress("⏹ 正在停止，等待当前步骤完成...")
+            self._status_bar.showMessage("正在停止...")
+
     def _on_agent_error(self, msg: str):
+        mode = self._worker.mode if self._worker else "auto"
         self._agent_panel.append_progress(f"❌ 错误：{msg}")
-        self._result_panel.set_error(msg)
+        self._result_panel.set_error(msg, mode)
 
     def _on_agent_done(self):
         self._agent_panel.set_running(False)

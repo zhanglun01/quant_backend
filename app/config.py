@@ -14,9 +14,10 @@ DEFAULT_ADJUST = "qfq"          # 前复权
 DEFAULT_START_DATE = "20200101"  # 默认回测起始日期
 
 # 回测默认参数
-DEFAULT_INITIAL_CAPITAL = 100_000.0  # 初始资金 10 万
+DEFAULT_INITIAL_CAPITAL = 1_000_000.0  # 初始资金 100 万（足以覆盖高价股如贵州茅台）
 DEFAULT_COMMISSION = 0.0003          # 佣金费率 0.03%
 DEFAULT_SLIPPAGE = 0.001             # 滑点 0.1%
+DEFAULT_STAMP_DUTY = 0.001           # 印花税 0.1%，卖出单边
 
 # 图表配色（matplotlib）
 CHART_STYLE = {
