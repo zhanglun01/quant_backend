@@ -110,3 +110,78 @@ class TestAgentRunnerToolUse:
                           side_effect=anthropic.APIConnectionError(request=MagicMock())):
             with pytest.raises(anthropic.APIConnectionError):
                 runner.execute("test", "chat", {})
+
+
+class TestAgentRunnerIntegration:
+    """模拟完整的 auto 模式 agentic loop：工具调用链 → 最终保存推荐"""
+
+    def test_full_auto_pipeline_mocked(self, tmp_path, mocker):
+        mocker.patch("app.data.storage.DB_PATH", str(tmp_path / "test.db"))
+
+        runner = AgentRunner(api_key="test-key")
+
+        mocker.patch(
+            "app.agent.tools._HANDLERS",
+            {
+                "get_stock_list": lambda **kw: [
+                    {"code": "600519", "name": "贵州茅台", "market": "A股"},
+                    {"code": "000001", "name": "平安银行", "market": "A股"},
+                ],
+                "screen_stocks": lambda **kw: [
+                    {"code": "600519", "name": "贵州茅台",
+                     "score": 88.0, "tech_info": {"rsi": 55.0}},
+                ],
+                "run_technical_analysis": lambda **kw: {
+                    "trend": "温和上涨", "trend_score": 45.0,
+                    "signals": {"均线": "多头排列"}, "summary": "技术形态良好",
+                },
+                "run_backtest": lambda **kw: {
+                    "strategy_type": "macd", "sharpe_ratio": 1.2,
+                    "total_return": 23.5, "win_rate": 55.0, "total_trades": 8,
+                },
+                "save_recommendation": lambda **kw: {
+                    "id": 1, "code": kw["code"], "name": kw["name"],
+                    "score": kw["score"],
+                },
+                "notify": lambda **kw: {"notified": True},
+            }
+        )
+
+        steps = [
+            ([make_tool_use_block("notify",        {"message": "开始扫描 A 股"},      "t1")], "tool_use"),
+            ([make_tool_use_block("get_stock_list", {"market": "A"},                   "t2")], "tool_use"),
+            ([make_tool_use_block("screen_stocks",  {"symbols": ["600519"], "criteria": {}}, "t3")], "tool_use"),
+            ([make_tool_use_block("run_technical_analysis", {"symbol": "600519"},      "t4")], "tool_use"),
+            ([make_tool_use_block("run_backtest",   {"symbol": "600519"},              "t5")], "tool_use"),
+            ([make_tool_use_block("save_recommendation", {
+                "code": "600519", "name": "贵州茅台",
+                "reason": "均线多头+MACD金叉", "score": 88.0,
+                "signal": "买入", "backtest_return": 23.5,
+            }, "t6")], "tool_use"),
+            ([make_text_block("分析完成，找到 1 只优质标的：贵州茅台。")], "end_turn"),
+        ]
+
+        call_count = [0]
+
+        def mock_stream_factory(**kwargs):
+            idx = call_count[0]
+            call_count[0] += 1
+            blocks, stop_reason = steps[min(idx, len(steps) - 1)]
+            return make_mock_claude_response(blocks, stop_reason)
+
+        results = []
+        progress_msgs = []
+
+        with patch.object(runner.client.messages, "stream", side_effect=mock_stream_factory):
+            runner.execute(
+                task="扫描A股",
+                mode="auto",
+                criteria={},
+                progress_cb=progress_msgs.append,
+                result_cb=results.append,
+            )
+
+        assert call_count[0] == 7
+        assert len(results) == 1
+        assert results[0]["code"] == "600519"
+        assert any("开始扫描" in m for m in progress_msgs)
