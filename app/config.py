@@ -28,3 +28,17 @@ CHART_STYLE = {
     "grid_color": "#313244",
     "ma_colors": ["#f9e2af", "#cba6f7", "#89dceb", "#fab387"],
 }
+
+# Agent 默认配置
+DEFAULT_MODEL = "claude-sonnet-4-6"
+DEFAULT_BACKEND = "claude"
+AGENT_CONFIG_DIR = os.path.expanduser("~/.quant-analyzer")
+AGENT_CONFIG_PATH = os.path.join(AGENT_CONFIG_DIR, "config.json")
+
+# 筛选默认参数
+DEFAULT_MARKET_CAP_MIN = 20.0    # 亿元
+DEFAULT_MARKET_CAP_MAX = 2000.0
+DEFAULT_PE_MAX = 100.0
+DEFAULT_TURNOVER_MIN = 1.0       # %
+DEFAULT_TURNOVER_MAX = 20.0
+DEFAULT_MAX_SCAN_STOCKS = 500
