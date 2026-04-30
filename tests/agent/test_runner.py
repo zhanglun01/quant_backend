@@ -12,7 +12,7 @@ from tests.agent.conftest import (
 
 @pytest.fixture
 def runner():
-    return AgentRunner(api_key="test-key", model="claude-haiku-4-5-20251001")
+    return AgentRunner(config={"provider": "anthropic", "api_key": "test-key", "model": "claude-haiku-4-5-20251001"})
 
 
 class TestAgentRunnerSingleTurn:
@@ -118,7 +118,7 @@ class TestAgentRunnerIntegration:
     def test_full_auto_pipeline_mocked(self, tmp_path, mocker):
         mocker.patch("app.data.storage.DB_PATH", str(tmp_path / "test.db"))
 
-        runner = AgentRunner(api_key="test-key")
+        runner = AgentRunner(config={"provider": "anthropic", "api_key": "test-key", "model": "claude-haiku-4-5-20251001"})
 
         mocker.patch(
             "app.agent.tools._HANDLERS",

@@ -7,7 +7,9 @@ from app.config import AGENT_CONFIG_DIR, AGENT_CONFIG_PATH, DEFAULT_MODEL, DEFAU
 
 _DEFAULTS = {
     "backend":  DEFAULT_BACKEND,
+    "provider": "anthropic",   # anthropic | openai | deepseek | gemini | custom
     "api_key":  "",
+    "base_url": "",            # custom endpoint, empty = provider default
     "model":    DEFAULT_MODEL,
     "auto_scan": {
         "market":     ["A"],

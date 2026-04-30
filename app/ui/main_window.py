@@ -28,10 +28,9 @@ class MainWindow(QMainWindow):
         self._init_ui()
 
     def _init_runner(self):
-        api_key = get_api_key()
         cfg = load_config()
-        if api_key:
-            self._runner = AgentRunner(api_key=api_key, model=cfg.get("model"))
+        if cfg.get("api_key"):
+            self._runner = AgentRunner(config=cfg)
 
     def _init_ui(self):
         central = QWidget()

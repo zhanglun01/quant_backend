@@ -344,3 +344,18 @@ def _notify(message: str, level: str = "info") -> dict:
     # 实际通知由 AgentRunner 在 tool_use 阶段拦截并 emit 到 UI
     # 这里仅返回成功，避免 Claude 收到 error
     return {"notified": True, "message": message}
+
+
+def get_openai_tools() -> list:
+    """将 Anthropic tool schema 转为 OpenAI function calling 格式"""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": t["name"],
+                "description": t["description"],
+                "parameters": t["input_schema"],
+            },
+        }
+        for t in TOOLS
+    ]
