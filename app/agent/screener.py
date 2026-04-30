@@ -11,7 +11,7 @@ class ScreenCriteria:
     market_cap_min: float = 20.0       # 总市值下限（亿元）
     market_cap_max: float = 2000.0     # 总市值上限（亿元）
     float_cap_min: float = 10.0        # 流通市值下限（亿元）
-    float_cap_max: float = 5000.0      # 流通市值上限（亿元）
+    float_cap_max: float = 1000.0      # 流通市值上限（亿元）
     pe_min: float = 0.0                # PE 下限（0=不限）
     pe_max: float = 100.0              # PE 上限
     pb_min: float = 0.0
