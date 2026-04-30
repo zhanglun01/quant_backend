@@ -27,8 +27,12 @@ PROVIDER_MODELS = {
         "gpt-4-turbo",
     ],
     "deepseek": [
-        "deepseek-chat",
-        "deepseek-reasoner",
+        "deepseek-v4-pro",
+        "deepseek-v4-flash",
+        "deepseek-chat",          # DeepSeek-V3
+        "deepseek-reasoner",      # DeepSeek-R1
+        "deepseek-v3-0324",
+        "deepseek-r1-0528",
     ],
     "gemini": [
         "gemini-2.0-flash",
